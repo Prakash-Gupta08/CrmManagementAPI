@@ -12,12 +12,12 @@ namespace CrmManagementAPI.Interfaces
         Task<APIResponse> GetEscalationLadder();
         Task<APIResponse> GetPaymentReminders();
         Task<APIResponse> PreviewPaymentReminder(int invoiceId, string? templateCode, string? channel);
-        Task<APIResponse> SendPaymentReminder(CommSendRequest req);
+        Task<APIResponse> SendPaymentReminder(CommSendPaymentReminderRequest req);
 
         // tab 2 - Tender Alerts
         Task<APIResponse> GetTenderAlerts(int days = 15);
         Task<APIResponse> PreviewTenderAlert(int tenderId, string? templateCode, string? channel);
-        Task<APIResponse> SendTenderAlert(CommSendRequest req);
+        Task<APIResponse> SendTenderAlert(CommSendTenderAlertRequest req);
 
         // tab 3 - Templates
         Task<APIResponse> GetTemplates(string? search, string? useCase, string? channel, bool includeInactive = false);

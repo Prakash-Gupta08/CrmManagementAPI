@@ -104,19 +104,22 @@
         public Dictionary<string, string> Variables { get; set; } = new();
     }
 
-    public class CommSendRequest
+    // Body of POST SendPaymentReminder  (recipient, template and CC are found by the server)
+    public class CommSendPaymentReminderRequest
     {
-        public int? InvoiceId { get; set; }                        // for payment reminders
-        public int? TenderId { get; set; }                         // for tender alerts
-        public string? TemplateCode { get; set; }
+        public int InvoiceId { get; set; }
         public string Channel { get; set; } = "Email";             // Email | WhatsApp
-        public string? RecipientName { get; set; }
-        public string? RecipientEmail { get; set; }
-        public string? RecipientMobile { get; set; }
-        public string? CcEmail { get; set; }
+        public string? Subject { get; set; }                       // optional - empty = taken from the template
+        public string? Body { get; set; }                          // optional - empty = taken from the template
+    }
+
+    // Body of POST SendTenderAlert  (recipient = the tender's bid owner)
+    public class CommSendTenderAlertRequest
+    {
+        public int TenderId { get; set; }
+        public string Channel { get; set; } = "Email";             // Email | WhatsApp
         public string? Subject { get; set; }
-        public string Body { get; set; } = string.Empty;           // user may have edited it in the pop-up
-        public int? SentById { get; set; }
+        public string? Body { get; set; }
     }
 
     public class CommSendResult

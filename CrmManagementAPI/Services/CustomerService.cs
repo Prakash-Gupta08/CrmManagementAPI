@@ -198,9 +198,7 @@ namespace CrmManagementAPI.Services
         }
         public async Task<APIResponse> DeleteCustomer(int id)
         {
-            var data = await _context.customers
-                .FirstOrDefaultAsync(x => x.Id == id && x.IsActive == true);
-
+            var data = await _context.customers.FirstOrDefaultAsync(x => x.Id == id && x.IsActive == true);
             if (data == null)
             {
                 _response.IsSuccess = false;
@@ -210,7 +208,6 @@ namespace CrmManagementAPI.Services
             }
 
             data.IsActive = false;
-
             await _context.SaveChangesAsync();
 
             _response.IsSuccess = true;

@@ -665,34 +665,61 @@ namespace CrmManagementAPI.Services
             });
         }
 
-        public async Task<APIResponse> SendPaymentReminder(CommSendRequest req)
+        public async Task<APIResponse> SendPaymentReminder(CommSendPaymentReminderRequest req)
         {
-            if (req.InvoiceId == null) return Fail(HttpStatusCode.BadRequest, "InvoiceId is required.");
-            if (string.IsNullOrWhiteSpace(req.Body)) return Fail(HttpStatusCode.BadRequest, "Message body is required.");
+            if (req.InvoiceId <= 0) return Fail(HttpStatusCode.BadRequest, "InvoiceId is required.");
 
             var channel = NormalizeChannel(req.Channel);
-            var error = ValidateRecipient(channel, req.RecipientEmail, req.RecipientMobile);
-            if (error != null) return Fail(HttpStatusCode.BadRequest, error);
 
-            var ctx = await LoadInvoiceCtx(req.InvoiceId.Value);
+            var ctx = await LoadInvoiceCtx(req.InvoiceId);
             if (ctx == null) return Fail(HttpStatusCode.NotFound, "Invoice not found.");
 
             var days = ctx.Invoice.PaymentDueDate.HasValue
                 ? IstToday().DayNumber - ctx.Invoice.PaymentDueDate.Value.DayNumber
                 : 0;
 
+            // template = tier that matches the days overdue (same as the pop-up preview)
             var tiers = await LoadTiers();
             var tier = TierFor(days, tiers);
-            var tpl = await ResolvePaymentTemplate(req.TemplateCode, tier, channel);
+            var tpl = await ResolvePaymentTemplate(null, tier, channel);
+
+            // recipient = customer's key contact
+            var recipientName = ctx.Customer.KeyContactName;
+            var recipientEmail = ctx.Customer.KeyContactEmail;
+            var recipientMobile = ctx.Customer.KeyContactMobile;
+
+            var error = ValidateRecipient(channel, recipientEmail, recipientMobile);
+            if (error != null)
+                return Fail(HttpStatusCode.BadRequest, error + " (add the key contact details on the customer record)");
+
+            // subject / body: use what the user sent, otherwise fill from the template
+            var vars = InvoiceVars(ctx, days);
+            var subject = string.IsNullOrWhiteSpace(req.Subject) ? Render(tpl?.Subject, vars) : req.Subject;
+            var body = string.IsNullOrWhiteSpace(req.Body) ? Render(tpl?.BodyText, vars) : req.Body;
+            if (string.IsNullOrWhiteSpace(body))
+                return Fail(HttpStatusCode.BadRequest, "Body is empty and no template was found for this invoice.");
 
             var severity = tpl?.SeverityLevel ?? tier?.Severity;
-            var useCase = IsEscalationSeverity(severity) ? CommConstants.UcEscalation : CommConstants.UcPaymentReminder;
+            var isEscalation = IsEscalationSeverity(severity);
+            var useCase = isEscalation ? CommConstants.UcEscalation : CommConstants.UcPaymentReminder;
+
+            // escalations CC the account owner
+            string? cc = isEscalation ? await GetUserEmailByName(ctx.Customer.AccountOwner) : null;
 
             var row = await Dispatch(channel, useCase, tpl?.Id, ctx.Invoice.Id, null, ctx.Customer.Id,
-                req.RecipientName, req.RecipientEmail, req.RecipientMobile, req.CcEmail,
-                req.Subject, req.Body, req.SentById, CommConstants.NoteManual);
+                recipientName, recipientEmail, recipientMobile, cc,
+                subject, body, null, CommConstants.NoteManual);
 
             return SendResponse(row, "Payment reminder sent successfully.");
+        }
+
+        private async Task<string?> GetUserEmailByName(string? fullName)
+        {
+            if (string.IsNullOrWhiteSpace(fullName)) return null;
+            return await _context.users
+                .Where(u => u.Active && u.FullName == fullName)
+                .Select(u => u.Email)
+                .FirstOrDefaultAsync();
         }
 
         // =====================================================================
@@ -783,30 +810,38 @@ namespace CrmManagementAPI.Services
             });
         }
 
-        public async Task<APIResponse> SendTenderAlert(CommSendRequest req)
+        public async Task<APIResponse> SendTenderAlert(CommSendTenderAlertRequest req)
         {
-            if (req.TenderId == null) return Fail(HttpStatusCode.BadRequest, "TenderId is required.");
-            if (string.IsNullOrWhiteSpace(req.Body)) return Fail(HttpStatusCode.BadRequest, "Message body is required.");
+            if (req.TenderId <= 0) return Fail(HttpStatusCode.BadRequest, "TenderId is required.");
 
             var channel = NormalizeChannel(req.Channel);
-            var error = ValidateRecipient(channel, req.RecipientEmail, req.RecipientMobile);
-            if (error != null) return Fail(HttpStatusCode.BadRequest, error);
 
-            var ctx = await LoadTenderCtx(req.TenderId.Value);
+            var ctx = await LoadTenderCtx(req.TenderId);
             if (ctx == null) return Fail(HttpStatusCode.NotFound, "Tender not found.");
 
-            int? templateId = null;
-            if (!string.IsNullOrWhiteSpace(req.TemplateCode))
-            {
-                templateId = await _context.message_templates
-                    .Where(t => t.TemplateCode == req.TemplateCode)
-                    .Select(t => (int?)t.Id)
-                    .FirstOrDefaultAsync();
-            }
+            // recipient = bid owner of the tender
+            var recipientName = ctx.Owner?.FullName;
+            var recipientEmail = ctx.Owner?.Email;
+            var recipientMobile = ctx.Owner?.Mobile;
 
-            var row = await Dispatch(channel, CommConstants.UcTenderAlert, templateId, null, ctx.Tender.Id, ctx.Customer.Id,
-                req.RecipientName, req.RecipientEmail, req.RecipientMobile, req.CcEmail,
-                req.Subject, req.Body, req.SentById, CommConstants.NoteManual);
+            var error = ValidateRecipient(channel, recipientEmail, recipientMobile);
+            if (error != null)
+                return Fail(HttpStatusCode.BadRequest, error + " (check the bid owner of this tender)");
+
+            var now = IstNow();
+            var left = ctx.Tender.BidSubmissionDeadline.HasValue ? TenderDaysLeft(ctx.Tender.BidSubmissionDeadline.Value, now) : 0;
+            var w = TenderWindow(left);
+
+            var tpl = await ResolveTenderTemplate(null, w.WindowDays, channel);
+            var vars = TenderVars(ctx, left, w.Label);
+            var subject = string.IsNullOrWhiteSpace(req.Subject) ? Render(tpl?.Subject, vars) : req.Subject;
+            var body = string.IsNullOrWhiteSpace(req.Body) ? Render(tpl?.BodyText, vars) : req.Body;
+            if (string.IsNullOrWhiteSpace(body))
+                return Fail(HttpStatusCode.BadRequest, "Body is empty and no Tender Alert template was found.");
+
+            var row = await Dispatch(channel, CommConstants.UcTenderAlert, tpl?.Id, null, ctx.Tender.Id, ctx.Customer.Id,
+                recipientName, recipientEmail, recipientMobile, null,
+                subject, body, null, CommConstants.NoteManual);
 
             return SendResponse(row, "Tender alert sent successfully.");
         }

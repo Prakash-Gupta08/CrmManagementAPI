@@ -40,7 +40,7 @@ namespace CrmManagementAPI.Controller
 
         // "Send" button of the pop-up
         [HttpPost("SendPaymentReminder")]
-        public async Task<ActionResult> SendPaymentReminder([FromBody] CommSendRequest req)
+        public async Task<ActionResult> SendPaymentReminder([FromBody] CommSendPaymentReminderRequest req)
             => Ok(await _service.SendPaymentReminder(req));
 
         // ------------------------------------------------------------------
@@ -55,7 +55,7 @@ namespace CrmManagementAPI.Controller
             => Ok(await _service.PreviewTenderAlert(tenderId, templateCode, channel));
 
         [HttpPost("SendTenderAlert")]
-        public async Task<ActionResult> SendTenderAlert([FromBody] CommSendRequest req)
+        public async Task<ActionResult> SendTenderAlert([FromBody] CommSendTenderAlertRequest req)
             => Ok(await _service.SendTenderAlert(req));
 
         // ------------------------------------------------------------------
